@@ -225,6 +225,10 @@ svg.fric { min-width: 560px; }
 .pp-fit .x { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 5px; height: 30px; cursor: pointer; }
 .pp-fit .x:hover { color: var(--err); border-color: var(--err); }
 .pp-fit-head { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.hc-temps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 6px; }
+.hc-temps input[type="number"] { font-size: 1rem; padding: 6px 9px; }
+.hc-temps .note { grid-column: 1 / -1; font-size: .8rem; margin: 0; }
+.hc-temps .note.err { color: var(--err); }
 </style>
 
 <div class="wrap">
@@ -515,6 +519,11 @@ svg.fric { min-width: 560px; }
         <div class="hc-head"><h2>Sensible air capacity</h2><code class="formula" id="hc-sens-formula"></code></div>
         <div class="hc-stats" id="hc-sens-stats" aria-live="polite"></div>
         <div class="hc-fields" id="hc-sens-f"></div>
+        <div class="hc-temps" aria-label="Optional high and low temperatures">
+          <div class="field"><label for="hc-sens-th">High temp <span class="unit" data-u="t"></span></label><input type="number" id="hc-sens-th" step="any" inputmode="decimal" placeholder="optional"></div>
+          <div class="field"><label for="hc-sens-tl">Low temp <span class="unit" data-u="t"></span></label><input type="number" id="hc-sens-tl" step="any" inputmode="decimal" placeholder="optional"></div>
+          <p class="note" id="hc-sens-tnote">Or enter temperatures: ΔT = high − low.</p>
+        </div>
         <div class="hc-factor">
           <label for="hc-sens-k">Factor</label>
           <input type="number" id="hc-sens-k" step="any" min="0" inputmode="decimal">
@@ -531,6 +540,11 @@ svg.fric { min-width: 560px; }
         <div class="hc-head"><h2>Water capacity</h2><code class="formula" id="hc-water-formula"></code></div>
         <div class="hc-stats" id="hc-water-stats" aria-live="polite"></div>
         <div class="hc-fields" id="hc-water-f"></div>
+        <div class="hc-temps" aria-label="Optional high and low temperatures">
+          <div class="field"><label for="hc-water-th">High temp <span class="unit" data-u="t"></span></label><input type="number" id="hc-water-th" step="any" inputmode="decimal" placeholder="optional"></div>
+          <div class="field"><label for="hc-water-tl">Low temp <span class="unit" data-u="t"></span></label><input type="number" id="hc-water-tl" step="any" inputmode="decimal" placeholder="optional"></div>
+          <p class="note" id="hc-water-tnote">Or enter temperatures: ΔT = high − low.</p>
+        </div>
         <div class="hc-factor">
           <label for="hc-water-k">Factor</label>
           <input type="number" id="hc-water-k" step="any" min="0" inputmode="decimal">

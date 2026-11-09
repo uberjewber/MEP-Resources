@@ -7,8 +7,8 @@
     psy: { pins: ['DB', 'WB'], vals: { DB: 75, WB: 62.5 } },
     mix: { basis: 'actual', coil: { t: 55, tw: 54 }, streams: [{ name: 'Outside air', q: 2000, t: 95, tw: 78 }, { name: 'Return air', q: 8000, t: 75, tw: 62.5 }] },
     hvac: {
-      sens: { calc: 'Q', order: ['Q', 'cfm', 'dT'], k: 1.08, vals: { Q: 21600, cfm: 1000, dT: 20 } },
-      water: { calc: 'Q', order: ['Q', 'gpm', 'dT'], k: 500, vals: { Q: 120000, gpm: 24, dT: 10 } },
+      sens: { calc: 'Q', order: ['Q', 'cfm', 'dT'], k: 1.08, vals: { Q: 21600, cfm: 1000, dT: 20 }, th: 95, tl: 75, anchor: 'lo' },
+      water: { calc: 'Q', order: ['Q', 'gpm', 'dT'], k: 500, vals: { Q: 120000, gpm: 24, dT: 10 }, th: 54, tl: 44, anchor: 'lo' },
       ach: { calc: 'ACH', order: ['ACH', 'V', 'cfm', 'L', 'W', 'H'], mode: 'dims', vals: { ACH: 6, V: 4000, cfm: 400, L: 20, W: 20, H: 10 } },
     },
     pipe: { mat: 's40c', tF: 60, eps: null, pins: ['Q', 'fr'], Q: 150, nps: '3', dCalc: NaN, V: 6, fr: 4, svc: 'general', hrs: 4000, len: 200, other: 0,
@@ -883,6 +883,7 @@
   }
   function hcBuildAll() {
     for (const n of HC_N) { hcBuild(n); hcFillFactor(n); }
+    HC_T.forEach(hcFillTemps);
     for (const b of $('hc-ach-mode').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === S.hvac.ach.mode));
     $('hc-sens-std').textContent = `Standard air · ${kTxt('sens', 1.08)}`;
     $('hc-water-std').textContent = `Water · ${kTxt('water', 500)}`;
@@ -898,6 +899,7 @@
     const src = ok ? (SI() ? `${show('btuh', Q)} W × 3.412 = ${fx(Q, 0)} Btu/h` : `${fx(Q, 0)} Btu/h`) : 'Btu/h';
     $(`hc-${n}-stats`).innerHTML = `
       <div class="hc-stat"><div class="eyebrow">Load</div><div class="v">${ok ? fx(Q / 1000, 1) : '—'}<small>MBH</small></div><div class="conv">${src} ÷ 1,000</div></div>
+      ${n === 'sens' ? `<div class="hc-stat"><div class="eyebrow">Heating</div><div class="v">${ok ? fx(Q * 0.29307107 / 1000, 2) : '—'}<small>kW</small></div><div class="conv">${ok ? (SI() ? `${show('btuh', Q)} W ÷ 1,000` : `${fx(Q, 0)} Btu/h ÷ 3,412`) : 'Btu/h ÷ 3,412'}</div></div>` : ''}
       <div class="hc-stat"><div class="eyebrow">Cooling</div><div class="v">${ok ? fx(Q / 12000, 2) : '—'}<small>tons</small></div><div class="conv">${src} ÷ 12,000</div></div>`;
   }
 
@@ -948,9 +950,51 @@
       $(`hc-${n}-s-Q`).textContent = loadSub(V.Q);
       hcStats(n, V.Q);
       $(`hc-${n}-eq`).textContent = `${show('btuh', V.Q)} ${U('btuh')} = ${kTxt(n, C)} × ${show(fk, V[fl])} ${U(fk)} × ${show('dt', V.dT)} ${U('dt')}`;
+      if (HC_T.includes(n)) hcSyncTemps(n);
     }
     save();
   }
+  // Sensible and water cards: optional high/low temperatures. Both entered → they set ΔT (as an input). Whenever
+  // ΔT changes, the temperature entered last (the anchor) stays put and the other one follows.
+  const HC_T = ['sens', 'water'];
+  function hcFillTemps(n) {
+    const s = S.hvac[n], act = document.activeElement;
+    if (act !== $(`hc-${n}-th`)) $(`hc-${n}-th`).value = inVal('t', num(s.th));
+    if (act !== $(`hc-${n}-tl`)) $(`hc-${n}-tl`).value = inVal('t', num(s.tl));
+  }
+  function hcSyncTemps(n) {
+    const s = S.hvac[n], dT = num(s.vals.dT), th = num(s.th), tl = num(s.tl);
+    if (!(dT > 0)) return;
+    const lo = s.anchor === 'lo' ? Number.isFinite(tl) : !Number.isFinite(th) && Number.isFinite(tl);
+    if (lo) s.th = tl + dT; else if (Number.isFinite(th)) s.tl = th - dT;
+    const note = $(`hc-${n}-tnote`); note.classList.remove('err');
+    note.textContent = Number.isFinite(num(s.th)) && Number.isFinite(num(s.tl))
+      ? `ΔT = ${show('t', s.th)} − ${show('t', s.tl)} = ${show('dt', s.th - s.tl)} ${U('dt')}. The ${s.anchor === 'lo' ? 'low' : 'high'} temperature is held when ΔT changes.`
+      : 'Or enter temperatures: ΔT = high − low.';
+    save(); hcFillTemps(n);
+  }
+  function hcTempInput(n, which) {
+    const s = S.hvac[n], el = $(`hc-${n}-${which === 'hi' ? 'th' : 'tl'}`), x = parseFloat(el.value);
+    s[which === 'hi' ? 'th' : 'tl'] = Number.isFinite(x) ? inn('t', x) : NaN;
+    s.anchor = which;
+    const th = num(s.th), tl = num(s.tl), note = $(`hc-${n}-tnote`);
+    $(`hc-${n}-th`).classList.remove('bad'); $(`hc-${n}-tl`).classList.remove('bad');
+    if (Number.isFinite(th) && Number.isFinite(tl)) {
+      if (!(th > tl)) { el.classList.add('bad'); note.classList.add('err'); note.textContent = 'High temperature must be above low temperature.'; save(); return; }
+      // both temperatures given: they define ΔT, which becomes an input
+      s.vals.dT = th - tl;
+      const ks = HV[n]().map(w => w.k);
+      if (s.calc === 'dT') s.calc = s.order.filter(k => k !== 'dT' && ks.includes(k))[0];
+      s.order = s.order.filter(k => k !== 'dT').concat('dT');
+      $(`hc-${n}-dT`).value = inVal('dt', s.vals.dT);
+    }
+    save(); hcCompute(n);
+  }
+  for (const n of HC_T) {
+    $(`hc-${n}-th`).addEventListener('input', () => hcTempInput(n, 'hi'));
+    $(`hc-${n}-tl`).addEventListener('input', () => hcTempInput(n, 'lo'));
+  }
+
   function renderHC() {
     const ok = showPressure();
     $('hc-sens-site').textContent = ok ? `Site elevation · ${kTxt('sens', siteK())}` : 'Site elevation';
