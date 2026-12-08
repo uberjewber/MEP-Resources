@@ -229,6 +229,12 @@ svg.fric { min-width: 560px; }
 .hc-temps input[type="number"] { font-size: 1rem; padding: 6px 9px; }
 .hc-temps .note { grid-column: 1 / -1; font-size: .8rem; margin: 0; }
 .hc-temps .note.err { color: var(--err); }
+.mt-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.mt-head label { font-size: .76rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.mtag { font: 600 .62rem var(--font-body); text-transform: uppercase; letter-spacing: .06em; border-radius: 99px; padding: 2px 7px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); white-space: nowrap; }
+.mtag.in { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+input.mcalc { color: var(--accent); border-style: dashed !important; }
 </style>
 
 <div class="wrap">
@@ -306,7 +312,12 @@ svg.fric { min-width: 560px; }
           <button type="button" data-v="actual" title="Volume at each stream's own temperature, humidity and site pressure">Actual</button>
           <button type="button" data-v="standard" title="Volume referenced to standard air, 0.075 lb/ft³ (1.2 kg/m³)">Standard</button>
         </div></div>
-      <p class="note" style="flex:1 1 300px">Mixing is done on dry-air mass flow with humidity ratio and enthalpy, at the site pressure set above.</p>
+      <div class="field m-total" style="width:190px">
+        <div class="mt-head"><label for="m-qt">Total airflow <span class="unit" data-u="q"></span></label><button type="button" class="mtag" data-k="T"></button></div>
+        <input type="number" id="m-qt" step="any" min="0" inputmode="decimal">
+      </div>
+      <div class="derived" id="m-share"></div>
+      <p class="note" style="flex:1 1 260px">Enter any two of stream A, stream B and total airflow; the third is calculated. Mixing is done on dry-air mass flow at the site pressure set above.</p>
     </section>
     <div class="mixrow">
       <section class="card stream" id="m-s0" style="--sc: var(--a)"></section>

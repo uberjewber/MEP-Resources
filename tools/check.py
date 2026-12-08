@@ -12,9 +12,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 TABS = ["psych", "mix", "duct", "pipe", "calcs"]
 
 async def main():
-    exe = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
     async with async_playwright() as p:
-        b = await p.chromium.launch(**({"executable_path": exe} if os.path.exists(exe) else {}))
+        b = await p.chromium.launch()
         bad = []
         for w, tag in [(1280, "desktop"), (400, "phone")]:
             pg = await b.new_page(viewport={"width": w, "height": 900})

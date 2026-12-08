@@ -5,7 +5,7 @@
   const DEF = {
     units: 'IP', elev: 0, tab: 'psych',
     psy: { pins: ['DB', 'WB'], vals: { DB: 75, WB: 62.5 } },
-    mix: { basis: 'actual', coil: { t: 55, tw: 54 }, streams: [{ name: 'Outside air', q: 2000, t: 95, tw: 78 }, { name: 'Return air', q: 8000, t: 75, tw: 62.5 }] },
+    mix: { basis: 'actual', qt: 10000, qCalc: 'B', qOrder: ['B', 'A', 'T'], coil: { t: 55, tw: 54 }, streams: [{ name: 'Outside air', q: 2000, t: 95, tw: 78 }, { name: 'Return air', q: 8000, t: 75, tw: 62.5 }] },
     hvac: {
       sens: { calc: 'Q', order: ['Q', 'cfm', 'dT'], k: 1.08, vals: { Q: 21600, cfm: 1000, dT: 20 }, th: 95, tl: 75, anchor: 'lo' },
       water: { calc: 'Q', order: ['Q', 'gpm', 'dT'], k: 500, vals: { Q: 120000, gpm: 24, dT: 10 }, th: 54, tl: 44, anchor: 'lo' },
@@ -450,7 +450,7 @@
     el.innerHTML = `
       <div class="card-head"><span class="tag">${L}</span><input type="text" class="sname" id="m-n${i}" aria-label="Stream ${L} name"></div>
       <div class="inputs3">
-        <div class="field"><label for="m-q${i}">Flow <span class="unit" data-u="q"></span></label><input type="number" id="m-q${i}" step="any" min="0" inputmode="decimal"></div>
+        <div class="field"><div class="mt-head"><label for="m-q${i}">Flow <span class="unit" data-u="q"></span></label><button type="button" class="mtag" data-k="${L}"></button></div><input type="number" id="m-q${i}" step="any" min="0" inputmode="decimal"></div>
         <div class="field"><label for="m-t${i}">Dry bulb <span class="unit" data-u="t"></span></label><input type="number" id="m-t${i}" step="any" inputmode="decimal"></div>
         <div class="field"><label for="m-w${i}">Wet bulb <span class="unit" data-u="t"></span></label><input type="number" id="m-w${i}" step="any" inputmode="decimal"></div>
       </div>
@@ -458,15 +458,46 @@
       <dl class="props" id="m-p${i}"></dl>`;
     $('m-n' + i).addEventListener('input', e => { S.mix.streams[i].name = e.target.value; save(); renderMix(); });
     for (const [k, id, kind] of [['q', 'q', 'q'], ['t', 't', 't'], ['tw', 'w', 't']]) {
-      $(`m-${id}${i}`).addEventListener('input', e => { const x = parseFloat(e.target.value); S.mix.streams[i][k] = Number.isFinite(x) ? inn(kind, x) : NaN; save(); renderMix(); });
+      $(`m-${id}${i}`).addEventListener('input', e => { const x = parseFloat(e.target.value); S.mix.streams[i][k] = Number.isFinite(x) ? inn(kind, x) : NaN; if (k === 'q') mixQTyped('AB'[i]); save(); renderMix(); });
     }
   }
   [0, 1].forEach(buildStream);
+  // Stream A flow, stream B flow and total: any two are inputs, the third is calculated (default: A + total → B)
+  const mixQEl = k => $(k === 'T' ? 'm-qt' : 'm-q' + (k === 'A' ? 0 : 1));
+  function mixQTyped(k) {
+    const m = S.mix;
+    if (m.qCalc === k) m.qCalc = m.qOrder.filter(x => x !== k)[0];
+    m.qOrder = m.qOrder.filter(x => x !== k).concat(k);
+  }
+  $('m-qt').addEventListener('input', e => { const x = parseFloat(e.target.value); S.mix.qt = Number.isFinite(x) ? inn('q', x) : NaN; mixQTyped('T'); save(); renderMix(); });
+  $('tab-mix').addEventListener('click', e => {
+    const b = e.target.closest('.mtag'); if (!b || S.mix.qCalc === b.dataset.k) return;
+    S.mix.qCalc = b.dataset.k; save(); renderMix();
+  });
+  // returns an error message for the calculated flow, or ''
+  function mixFlows() {
+    const m = S.mix, a = num(m.streams[0].q), b = num(m.streams[1].q), t = num(m.qt), act = document.activeElement;
+    let err = '';
+    if (m.qCalc === 'B') { m.streams[1].q = t - a; if (t > 0 && a > 0 && !(t > a)) err = 'Total airflow must be greater than stream A.'; }
+    else if (m.qCalc === 'A') { m.streams[0].q = t - b; if (t > 0 && b > 0 && !(t > b)) err = 'Total airflow must be greater than stream B.'; }
+    else m.qt = a + b;
+    for (const k of ['A', 'B', 'T']) {
+      const el = mixQEl(k), calc = m.qCalc === k, tag = $('tab-mix').querySelector(`.mtag[data-k="${k}"]`);
+      el.classList.toggle('mcalc', calc);
+      tag.textContent = calc ? 'Calculated' : 'Input'; tag.classList.toggle('in', !calc);
+      tag.title = calc ? 'Calculated from the other two flows' : 'Click to calculate this flow instead';
+      if (calc && el !== act) el.value = Number.isFinite(k === 'T' ? m.qt : m.streams[k === 'A' ? 0 : 1].q) && !err ? inVal('q', k === 'T' ? m.qt : m.streams[k === 'A' ? 0 : 1].q) : '';
+    }
+    const qa = num(m.streams[0].q), qb = num(m.streams[1].q);
+    $('m-share').textContent = qa > 0 && qb > 0 && !err ? `${esc(m.streams[0].name || 'Stream A')}: ${fx(qa / (qa + qb) * 100, 1)}% of total` : '';
+    return err;
+  }
   function mixFill() {
     S.mix.streams.forEach((s, i) => {
       $('m-n' + i).value = s.name;
       $('m-q' + i).value = inVal('q', num(s.q)); $('m-t' + i).value = inVal('t', num(s.t)); $('m-w' + i).value = inVal('t', num(s.tw));
     });
+    $('m-qt').value = inVal('q', num(S.mix.qt));
     $('m-ct').value = inVal('t', num(S.mix.coil.t)); $('m-cw').value = inVal('t', num(S.mix.coil.tw));
     for (const b of $('m-basis').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === S.mix.basis));
     document.querySelectorAll('[data-u]').forEach(el => el.textContent = U(el.dataset.u));
@@ -508,10 +539,13 @@
     renderDesign();
     const okP = showPressure(), p = P();
     let ok = okP;
+    const qErr = mixFlows();
+    $('m-qt').classList.toggle('bad', S.mix.qCalc !== 'T' && !(S.mix.qt > 0));
     S.mix.streams.forEach((s, i) => {
       const msgs = [];
-      const q = num(s.q), t = num(s.t), tw = num(s.tw);
-      const bq = !(q > 0); if (bq) msgs.push('Flow must be greater than zero.');
+      const q = num(s.q), t = num(s.t), tw = num(s.tw), isCalc = S.mix.qCalc === 'AB'[i];
+      const bq = !(q > 0) || (isCalc && !!qErr);
+      if (bq) msgs.push(isCalc && qErr ? qErr : isCalc ? 'Enter the other two flows to calculate this one.' : 'Flow must be greater than zero.');
       const bt = !(t > -100 && t < 250); if (bt) msgs.push('Enter a dry bulb temperature.');
       let bw = !(tw > -100 && tw < 250);
       if (bw) msgs.push('Enter a wet bulb temperature.');
