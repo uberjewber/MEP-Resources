@@ -111,7 +111,8 @@ const Duct = (() => {
   // ---- Adaptive solver ----
   // pins: subset of ['Q','S','V','fr']. Valid: any 2, or {V, fr} plus one of Q/S (then V and fr are maximums).
   // shape 'round' -> size param x = D; 'rect' -> x = width, H fixed.
-  const secOf = (shape, x, H) => shape === 'round' ? { shape: 'round', D: x } : { shape: 'rect', a: x, b: H };
+  // shape 'sq' -> square rectangular duct, x = side (used when neither side is locked)
+  const secOf = (shape, x, H) => shape === 'round' ? { shape: 'round', D: x } : shape === 'sq' ? { shape: 'rect', a: x, b: x } : { shape: 'rect', a: x, b: H };
   function solve(p) {
     const { shape, H, pins, eps, air } = p, has = k => pins.includes(k);
     const A = x => section(secOf(shape, x, H)).A;
@@ -130,7 +131,7 @@ const Duct = (() => {
     } else if (has('Q')) {
       Q = p.Q;
       xF = has('fr') ? bisectLog(x => p.fr - frAt(x, Q), 0.01, 1e5) : 0;
-      xV = has('V') ? (shape === 'round' ? Math.sqrt(4 * Q * 144 / (Math.PI * p.V)) : Q / p.V * 144 / H) : 0;
+      xV = has('V') ? (shape === 'round' ? Math.sqrt(4 * Q * 144 / (Math.PI * p.V)) : shape === 'sq' ? Math.sqrt(Q / p.V * 144) : Q / p.V * 144 / H) : 0;
       x = Math.max(xF, xV);
       if (has('fr') && has('V')) gov = xF >= xV ? 'friction' : 'velocity';
     } else {                                   // velocity + friction -> size and flow
@@ -145,11 +146,18 @@ const Duct = (() => {
     for (const x of sizes) if (ok(secOf(shape, x, H), Q, lim, eps, air)) return x;
     return null;
   }
+  // Closest-to-square standard size: square, or one standard step off square, smallest area meeting limits
+  function pickSquare(Q, lim, eps, air, sides) {
+    const c = [];
+    sides.forEach((s, i) => { c.push({ w: s, h: s }); if (i) c.push({ w: s, h: sides[i - 1] }); });
+    c.sort((p, q) => p.w * p.h - q.w * q.h || (p.w - p.h) - (q.w - q.h));
+    return c.find(p => ok({ shape: 'rect', a: p.w, b: p.h }, Q, lim, eps, air)) || null;
+  }
   // Smallest other side for a fixed side h
   const rectFixed = (Q, lim, eps, air, h, sides) => {
     const w = sides.find(w => ok({ shape: 'rect', a: w, b: h }, Q, lim, eps, air));
     return w == null ? null : { h, w, ...check({ shape: 'rect', a: w, b: h }, Q, eps, air) };
   };
-  return { solve, pickStd, secOf, rectFixed, air, STD, deRect, pv, frictionFactor, round, section, check, capacity, sizeRound, pickRound, rectTable, dForFriction, qForFriction, areaRound };
+  return { solve, pickStd, pickSquare, secOf, rectFixed, air, STD, deRect, pv, frictionFactor, round, section, check, capacity, sizeRound, pickRound, rectTable, dForFriction, qForFriction, areaRound };
 })();
 if (typeof module !== 'undefined') module.exports = Duct;

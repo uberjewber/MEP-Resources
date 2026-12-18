@@ -13,7 +13,7 @@
     },
     pipe: { mat: 's40c', tF: 60, eps: null, pins: ['Q', 'fr'], Q: 150, nps: '3', dCalc: NaN, V: 6, fr: 4, svc: 'general', hrs: 4000, len: 200, other: 0,
       fittings: [{ k: 'ell90', n: 8 }, { k: 'teeRun', n: 2 }, { k: 'teeBr', n: 2 }, { k: 'bfly', n: 2 }, { k: 'check', n: 1 }] },
-    duct: { shape: 'round', mat: '0.0003', eps: 0.0003, airMode: 'std', tF: 70, pins: ['Q', 'fr'], Q: 1000, D: 14, W: 20, H: 10, V: 900, fr: 0.08, len: 100 },
+    duct: { shape: 'round', mat: '0.0003', eps: 0.0003, airMode: 'std', tF: 70, pins: ['Q', 'fr'], Q: 1000, D: 14, W: 20, H: 10, lockW: false, lockH: true, lockOrder: ['H'], V: 900, fr: 0.08, len: 100 },
   };
   let S = clone(DEF);
   try {
@@ -655,11 +655,44 @@
     if (p.length === 3) return p.includes('V') && p.includes('fr') && (p.includes('Q') !== p.includes('S'));
     return false;
   };
-  function ductPromote(v) { const d = S.duct; d.pins = d.pins.filter(k => k !== v); d.pins.push(v); while (!validPins(d.pins)) d.pins.shift(); }
+  function ductPromote(v) { const d = S.duct; d.pins = d.pins.filter(k => k !== v); d.pins.push(v); while (!validPins(d.pins)) d.pins.shift(); syncLocks(); }
+  // Rectangular locks: both locked <=> duct size is an input. One locked -> the other side is solved. None -> closest to square.
+  const rmode = () => { const d = S.duct; return d.lockW && d.lockH ? 'both' : d.lockH ? 'H' : d.lockW ? 'W' : 'sq'; };
+  function rsolveP() {
+    const d = S.duct, m = rmode();
+    if (d.shape === 'round') return { shape: 'round', H: 0, key: 'D' };
+    if (m === 'W') return { shape: 'rect', H: d.W, key: 'H' };
+    if (m === 'sq') return { shape: 'sq', H: 0, key: 'W' };
+    return { shape: 'rect', H: d.H, key: 'W' };
+  }
+  function dimsOf(x) {
+    const d = S.duct, m = rmode();
+    if (d.shape === 'round') return { D: x };
+    return m === 'W' ? { W: d.W, H: x } : m === 'sq' ? { W: x, H: x } : { W: x, H: d.H };
+  }
+  const sizeTxt = s => s.D != null ? dimTxt(s.D) : dimTxt(s.W) + ' × ' + dimTxt(s.H);
+  const secOfDims = s => s.D != null ? { shape: 'round', D: s.D } : { shape: 'rect', a: s.W, b: s.H };
+  function setLock(k, on) {
+    const d = S.duct;
+    d['lock' + k] = on; d.lockOrder = (d.lockOrder || []).filter(x => x !== k); if (on) d.lockOrder.push(k);
+    if (d.lockW && d.lockH) ductPromote('S');
+    else if (d.pins.includes('S')) { d.pins = d.pins.filter(x => x !== 'S'); if (d.pins.length < 2) d.pins.push(['Q', 'fr', 'V'].find(k => !d.pins.includes(k))); }
+  }
+  function syncLocks() {
+    const d = S.duct; if (d.shape !== 'rect') return;
+    const both = d.lockW && d.lockH, pin = d.pins.includes('S');
+    if (pin && !both) { d.lockW = d.lockH = true; d.lockOrder = ['H', 'W']; }
+    else if (!pin && both) { const k = (d.lockOrder && d.lockOrder[0]) || 'W'; d['lock' + k] = false; d.lockOrder = d.lockOrder.filter(x => x !== k); }
+  }
   function ductFill(force) {
     const d = S.duct;
     for (const el of dIn) {
       const v = el.dataset.var;
+      if (el.id === 'd-W' || el.id === 'd-H') {
+        const k = el.dataset.key, locked = d['lock' + k];
+        if (!locked || force) el.value = inVal('d', num(d[k]));
+        el.classList.toggle('dimcalc', !locked); continue;
+      }
       if (!v) { if (force) el.value = inVal(el.dataset.kind, num(d[el.dataset.key])); continue; }
       const pinned = d.pins.includes(v);
       if (!pinned || force) el.value = inVal(el.dataset.kind, num(d[el.dataset.key]));
@@ -669,6 +702,11 @@
     $('d-mat').value = d.mat; $('d-epsWrap').hidden = d.mat !== 'custom';
     for (const g of ['shape', 'airMode']) for (const b of $('d-' + g).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === d[g]));
     $('d-tWrap').hidden = d.airMode !== 'custom';
+    for (const b of $('tab-duct').querySelectorAll('.lock')) {
+      const on = !!d['lock' + b.dataset.dim];
+      b.setAttribute('aria-pressed', String(on)); b.lastChild.textContent = on ? 'Locked' : 'Lock';
+      b.title = on ? 'Locked. Click to let this side be solved' : 'Click to hold this side at the value entered';
+    }
     document.querySelectorAll('.d-round').forEach(el => el.hidden = d.shape !== 'round');
     document.querySelectorAll('.d-rect').forEach(el => el.hidden = d.shape !== 'rect');
     document.querySelectorAll('[data-u]').forEach(el => el.textContent = U(el.dataset.u));
@@ -676,17 +714,26 @@
   for (const el of dIn) el.addEventListener('input', () => {
     const x = parseFloat(el.value);
     S.duct[el.dataset.key] = Number.isFinite(x) ? inn(el.dataset.kind, x) : NaN;
-    if (el.dataset.var) ductPromote(el.dataset.var);
+    if (el.id === 'd-W' || el.id === 'd-H') setLock(el.dataset.key, true);
+    else if (el.dataset.var) ductPromote(el.dataset.var);
     save(); renderDuct();
   });
+  $('tab-duct').querySelectorAll('.lock').forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.dim; setLock(k, !S.duct['lock' + k]); save(); ductFill(true); renderDuct();
+  }));
   $('tab-duct').querySelectorAll('.pin').forEach(b => b.addEventListener('click', () => {
     const v = b.dataset.var, d = S.duct;
+    if (v === 'S' && d.shape === 'rect') {
+      if (d.pins.includes('S')) setLock((d.lockOrder && d.lockOrder[0]) || 'W', false);
+      else { setLock('H', true); setLock('W', true); }
+      save(); ductFill(true); renderDuct(); return;
+    }
     if (d.pins.includes(v)) d.pins = d.pins.filter(k => k !== v); else ductPromote(v);
     save(); renderDuct();
   }));
   for (const g of ['shape', 'airMode']) $('d-' + g).addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || S.duct[g] === b.dataset.v) return;
-    S.duct[g] = b.dataset.v; save(); ductFill(true); renderDuct();
+    S.duct[g] = b.dataset.v; syncLocks(); save(); ductFill(true); renderDuct();
   });
   $('d-mat').addEventListener('change', e => { S.duct.mat = e.target.value; if (S.duct.mat !== 'custom') S.duct.eps = +S.duct.mat; save(); ductFill(true); renderDuct(); });
   $('d-eps').addEventListener('input', e => { const x = parseFloat(e.target.value); S.duct.eps = Number.isFinite(x) ? inn('eps', x) : NaN; save(); renderDuct(); });
@@ -707,10 +754,11 @@
       air = Duct.air(num(d.tF), S.elev);
     } else { air = { ...Duct.STD, p: 14.696 }; showPressure(); }
     $('d-air').textContent = Number.isFinite(air.rho) ? `ρ = ${show('rho', air.rho)} ${U('rho')}${d.airMode === 'custom' ? ` at ${show('z', S.elev)} ${U('z')}` : ''}` : '';
-    if (d.shape === 'rect' && !(d.H > 0)) bad('d-H', 'Enter the fixed duct height.');
+    if (d.shape === 'rect' && d.lockW && !(d.W > 0)) bad('d-W', 'Enter the locked duct width.');
+    if (d.shape === 'rect' && d.lockH && !(d.H > 0)) bad('d-H', 'Enter the locked duct height.');
     const Pn = d.pins, has = k => Pn.includes(k);
     if (has('Q') && !(d.Q > 0)) bad('d-Q', 'Enter an airflow greater than zero.');
-    if (has('S') && !(d[sizeKey()] > 0)) bad('d-' + sizeKey(), 'Enter a duct size greater than zero.');
+    if (has('S') && d.shape === 'round' && !(d.D > 0)) bad('d-' + sizeKey(), 'Enter a duct size greater than zero.');
     if (has('V') && !(d.V > 0)) bad('d-V', 'Enter a velocity greater than zero.');
     if (has('fr') && !(d.fr > 0)) bad('d-fr', 'Enter a friction rate greater than zero.');
     if (Pn.length < 2) errs.push(`Enter one more value.${Pn.length ? ' Currently using ' + DN[Pn[0]] + ' only.' : ''}`);
@@ -729,9 +777,10 @@
       $('d-std').innerHTML = '<p class="note">Results appear once two values are entered.</p>'; $('d-props').innerHTML = '';
       dPlot = null; drawFric(air, eps); return;
     }
-    const r = Duct.solve({ shape: d.shape, H: d.H, pins: Pn, eps, air, Q: d.Q, x: d[sizeKey()], V: d.V, fr: d.fr });
+    const sp = rsolveP();
+    const r = Duct.solve({ shape: sp.shape, H: sp.H, pins: Pn, eps, air, Q: d.Q, x: d[sp.key], V: d.V, fr: d.fr });
     if (!has('Q')) d.Q = r.Q;
-    if (!has('S')) d[sizeKey()] = r.x;
+    if (!has('S')) Object.assign(d, dimsOf(r.x));
     if (!has('V')) d.V = r.c.V;
     if (!has('fr')) d.fr = r.c.fr;
     save(); ductFill(false);
@@ -748,27 +797,29 @@
     dPlot = { Q: r.Q, De: r.c.De };
     if (!has('S') && has('Q')) {
       const sizes = d.shape === 'round' ? roundSizes() : rectSizes();
-      const xs = Duct.pickStd(d.shape, d.H, r.Q, lim, eps, air, sizes);
-      std += `<div class="eyebrow">Standard size for ${show('q', r.Q)} ${U('q')}</div>`;
+      const sq = d.shape === 'rect' && rmode() === 'sq';
+      const pk = sq ? Duct.pickSquare(r.Q, lim, eps, air, sizes) : Duct.pickStd(sp.shape, sp.H, r.Q, lim, eps, air, sizes);
+      const ds = pk == null ? null : sq ? { W: pk.w, H: pk.h } : dimsOf(pk), xs = pk;
+      std += `<div class="eyebrow">Standard size for ${show('q', r.Q)} ${U('q')}${sq ? ', closest to square' : ''}</div>`;
       if (xs) {
-        const c = Duct.check(Duct.secOf(d.shape, xs, d.H), r.Q, eps, air);
+        const c = Duct.check(secOfDims(ds), r.Q, eps, air);
         dPlot = { Q: r.Q, De: c.De };
         std += `<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap">
-          <div class="stdbig">${d.shape === 'round' ? dimTxt(xs) : dimTxt(xs) + '×' + dimTxt(d.H)}<small>${U('d')}${d.shape === 'round' ? ' round' : ''}</small></div>
+          <div class="stdbig">${sizeTxt(ds).replace(' × ', '×')}<small>${U('d')}${d.shape === 'round' ? ' round' : ''}</small></div>
           <button type="button" class="btn" id="d-useStd">Use this size</button></div>
           <dl class="props">${row('Velocity', val('v', c.V))}${row('Friction rate', val('fr', c.fr))}${row('Velocity pressure', val('p', c.Pv))}</dl>`;
-        const i = sizes.indexOf(xs);
+        const i = sq ? -1 : sizes.indexOf(xs);
         if (i > 0) {
-          const c2 = Duct.check(Duct.secOf(d.shape, sizes[i - 1], d.H), r.Q, eps, air);
+          const c2 = Duct.check(secOfDims(dimsOf(sizes[i - 1])), r.Q, eps, air);
           const why = [lim.fr > 0 && c2.fr > lim.fr ? `${show('fr', c2.fr)} ${U('fr')}` : '', lim.V > 0 && c2.V > lim.V ? `${show('v', c2.V)} ${U('v')}` : ''].filter(Boolean).join(', ');
-          std += `<p class="note">Next size down, ${d.shape === 'round' ? dimTxt(sizes[i - 1]) : dimTxt(sizes[i - 1]) + ' × ' + dimTxt(d.H)} ${U('d')}, runs ${why}.</p>`;
+          std += `<p class="note">Next size down, ${sizeTxt(dimsOf(sizes[i - 1]))} ${U('d')}, runs ${why}.</p>`;
         }
-        if (d.shape === 'rect' && c.aspect > 4) std += `<p class="warnbox">${fx(c.aspect, 1)}:1 aspect ratio. Above about 4:1, friction, fitting losses and sheet metal all climb. Try a taller height.</p>`;
+        if (d.shape === 'rect' && c.aspect > 4) std += `<p class="warnbox">${fx(c.aspect, 1)}:1 aspect ratio. Above about 4:1, friction, fitting losses and sheet metal all climb. Try a different locked side.</p>`;
         $('d-std').innerHTML = std;
-        $('d-useStd').onclick = () => { S.duct[sizeKey()] = xs; S.duct.pins = ['Q', 'S']; save(); ductFill(true); renderDuct(); };
-      } else { std += `<p class="warnbox">No standard size up to ${dimTxt(sizes[sizes.length - 1])} ${U('d')} meets the limits${d.shape === 'rect' ? ' at this height' : ''}.</p>`; $('d-std').innerHTML = std; }
+        $('d-useStd').onclick = () => { Object.assign(S.duct, ds); S.duct.pins = ['Q', 'S']; syncLocks(); save(); ductFill(true); renderDuct(); };
+      } else { std += `<p class="warnbox">No standard size up to ${dimTxt(sizes[sizes.length - 1])} ${U('d')} meets the limits${d.shape === 'rect' && !sq ? ` at this locked ${rmode() === 'W' ? 'width' : 'height'}` : ''}.</p>`; $('d-std').innerHTML = std; }
     } else {
-      std += `<div class="eyebrow">${has('S') ? 'Duct' : 'Solved duct'}</div><div class="stdbig">${d.shape === 'round' ? dimTxt(r.x) : dimTxt(r.x) + ' × ' + dimTxt(d.H)}<small>${U('d')}${d.shape === 'round' ? ' round' : ''}</small></div>`;
+      std += `<div class="eyebrow">${has('S') ? 'Duct' : 'Solved duct'}</div><div class="stdbig">${sizeTxt(d.shape === 'round' ? { D: d.D } : { W: d.W, H: d.H })}<small>${U('d')}${d.shape === 'round' ? ' round' : ''}</small></div>`;
       if (!has('S')) std += `<p class="note">Size from velocity and friction alone. Round it to a standard size, then enter airflow to check it.</p>`;
       if (d.shape === 'rect' && r.c.aspect > 4) std += `<p class="warnbox">${fx(r.c.aspect, 1)}:1 aspect ratio. Above about 4:1 the equivalent-diameter method and the duct itself both perform worse.</p>`;
       $('d-std').innerHTML = std;
@@ -781,15 +832,15 @@
       row('Reynolds number', fx(c.Re, 0)) + row('Friction factor', fx(c.f, 4)) + `</dl>`;
     if (!has('S') && has('Q')) {
       const table = Duct.rectTable(r.Q, lim, eps, air, rectSizes());
-      if (table.length) pc += `<div><div class="eyebrow" style="margin:6px 0">${d.shape === 'round' ? 'Rectangular equivalents' : 'Other heights'} · select one to use it</div><div class="tablewrap"><table>
+      if (table.length) pc += `<div><div class="eyebrow" style="margin:6px 0">${d.shape === 'round' ? 'Rectangular equivalents' : 'Other sizes'} · select one to use it</div><div class="tablewrap"><table>
         <thead><tr><th>W × H</th><th>Aspect</th><th>Velocity</th><th>Friction</th></tr></thead><tbody>` +
-        table.map(t => `<tr class="click${d.shape === 'rect' && Math.abs(t.h - d.H) < 1e-6 ? ' hi' : ''}" data-w="${t.w}" data-h="${t.h}" tabindex="0"><td>${dimTxt(t.w)} × ${dimTxt(t.h)}</td><td class="${t.aspect > 4 ? 'flag' : ''}">${fx(t.aspect, 1)}:1</td><td>${show('v', t.V)}</td><td>${show('fr', t.fr)}</td></tr>`).join('') +
+        table.map(t => `<tr class="click${d.shape === 'rect' && Math.abs(t.h - d.H) < 1e-6 && Math.abs(t.w - d.W) < 1e-6 ? ' hi' : ''}" data-w="${t.w}" data-h="${t.h}" tabindex="0"><td>${dimTxt(t.w)} × ${dimTxt(t.h)}</td><td class="${t.aspect > 4 ? 'flag' : ''}">${fx(t.aspect, 1)}:1</td><td>${show('v', t.V)}</td><td>${show('fr', t.fr)}</td></tr>`).join('') +
         `</tbody></table></div><p class="note" style="margin-top:6px">${U('v')} · ${U('fr')}. Smallest standard width for each height.</p></div>`;
     }
     $('d-props').innerHTML = pc;
     $('d-len').addEventListener('input', e => { const x = parseFloat(e.target.value); S.duct.len = Number.isFinite(x) ? inn('len', x) : NaN; save(); $('d-total').innerHTML = val('p', c.fr * S.duct.len / 100); });
     $('d-props').querySelectorAll('tr.click').forEach(tr => {
-      const use = () => { S.duct.shape = 'rect'; S.duct.W = +tr.dataset.w; S.duct.H = +tr.dataset.h; S.duct.pins = ['Q', 'S']; save(); ductFill(true); renderDuct(); };
+      const use = () => { S.duct.shape = 'rect'; S.duct.W = +tr.dataset.w; S.duct.H = +tr.dataset.h; S.duct.pins = ['Q', 'S']; syncLocks(); save(); ductFill(true); renderDuct(); };
       tr.addEventListener('click', use); tr.addEventListener('keydown', e => { if (e.key === 'Enter') use(); });
     });
     drawFric(air, eps);
@@ -1278,7 +1329,7 @@
 
   // ======================= boot =======================
   const render = { psych: renderPsy, mix: renderMix, duct: renderDuct, pipe: renderPipe, calcs: renderHC };
-  fillGlobal(); psyFill(true); mixFill(); ductFill(true); hcBuildAll(); ppFill(true); ppFits();
+  fillGlobal(); psyFill(true); mixFill(); syncLocks(); ductFill(true); hcBuildAll(); ppFill(true); ppFits();
   const h = location.hash.slice(1);
   setTab(tabs.includes(h) ? h : S.tab);
 })();

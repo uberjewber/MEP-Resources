@@ -90,6 +90,13 @@ input.bad { border-color: var(--err) !important; }
 .sizebox { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
 .sizebox .x { color: var(--muted); font-family: var(--font-num); }
 .sizebox label { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.dimlab { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.lock { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 99px;
+  padding: 2px 7px 2px 5px; cursor: pointer; font: 600 .62rem var(--font-body); text-transform: uppercase; letter-spacing: .05em; min-height: 22px; }
+.lock svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.lock:not([aria-pressed="true"]) .shackle { transform: translate(3.4px, -1.2px) rotate(18deg); transform-origin: 10.8px 7px; }
+.lock[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.sizebox input.dimcalc { color: var(--accent); border-style: dashed; }
 .sub { font-size: .8rem; color: var(--muted); font-family: var(--font-num); min-height: 1.2em; }
 .status { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
 .status p { margin: 0; }
@@ -388,10 +395,11 @@ input.mcalc { color: var(--accent); border-style: dashed !important; }
           <div class="top"><span class="name">Duct size <span class="unit" data-u="d"></span></span><button type="button" class="pin" data-var="S"></button></div>
           <input type="number" id="d-D" data-var="S" data-key="D" data-kind="d" step="any" min="0" inputmode="decimal" aria-label="Diameter" class="d-round">
           <div class="sizebox d-rect">
-            <input type="number" id="d-W" data-var="S" data-key="W" data-kind="d" step="any" min="0" inputmode="decimal" aria-label="Width">
+            <input type="number" id="d-W" data-key="W" data-kind="d" step="any" min="0" inputmode="decimal" aria-label="Width">
             <span class="x">×</span>
-            <input type="number" id="d-H" data-key="H" data-kind="d" step="any" min="0" inputmode="decimal" aria-label="Height (fixed)">
-            <label for="d-W">Width</label><span></span><label for="d-H">Height · fixed</label>
+            <input type="number" id="d-H" data-key="H" data-kind="d" step="any" min="0" inputmode="decimal" aria-label="Height">
+            <div class="dimlab"><label for="d-W">Width</label><button type="button" class="lock" data-dim="W"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5"/><path class="shackle" d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></svg><span></span></button></div><span></span>
+            <div class="dimlab"><label for="d-H">Height</label><button type="button" class="lock" data-dim="H"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5"/><path class="shackle" d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></svg><span></span></button></div>
           </div>
           <div class="sub" id="d-sub-S"></div>
         </div>
@@ -430,7 +438,7 @@ input.mcalc { color: var(--accent); border-style: dashed !important; }
     <section class="method">
       <div><h3>How the inputs work</h3><p>Enter any two of airflow, size, velocity and friction rate. Typing in a calculated field makes it an input and releases the oldest one; click a tag to release or keep a value. Velocity plus friction plus airflow (or size) treats velocity and friction as maximums, and the stricter one governs.</p></div>
       <div><h3>Friction</h3><p>Darcy–Weisbach, <code>Δp = f·(L/D)·ρV²/2</code>, with the Colebrook friction factor and the selected roughness. Galvanized steel at standard air is the basis of the ASHRAE friction chart and slide-rule duct calculators. Fitting losses are not included.</p></div>
-      <div><h3>Rectangular duct</h3><p>Height is held fixed and width is solved. Friction uses the Huebscher equivalent, <code>De = 1.30·(ab)^0.625 / (a+b)^0.25</code>; velocity uses the actual area. Aspect ratios above 4:1 are flagged.</p></div>
+      <div><h3>Rectangular duct</h3><p>Lock width, height or both. With one side locked the other is solved; with both locked the size is an input; with neither locked the duct is sized as close to square as standard sizes allow. Friction uses the Huebscher equivalent, <code>De = 1.30·(ab)^0.625 / (a+b)^0.25</code>; velocity uses the actual area. Aspect ratios above 4:1 are flagged.</p></div>
       <div><h3>Actual air</h3><p>Density from dry-air ideal gas at the air temperature and the site pressure for the elevation above; viscosity from Sutherland's law. Airflow is then actual volume.</p></div>
     </section>
   </section>
