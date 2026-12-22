@@ -72,7 +72,6 @@ input.bad { border-color: var(--err) !important; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; align-content: start; }
 .calc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 900px) { .calc { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .calc { grid-template-columns: minmax(0, 1fr); } }
 .var { border: 1px solid var(--line); border-radius: 6px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; background: var(--bg); min-width: 0; }
 .var.pinned { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: inset 0 3px 0 var(--accent); }
 .var .top { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 4px 8px; min-height: 22px; }
@@ -191,6 +190,21 @@ svg.fric { min-width: 560px; }
 @supports (grid-template-rows: subgrid) {
   .calc > .var { grid-template-rows: subgrid; grid-row: span 3; row-gap: 8px; align-content: stretch; }
   .var .top { align-self: start; }
+}
+/* phones: two input boxes per row, so results sit closer to the inputs */
+.inputs3 { align-items: end; }
+@media (max-width: 480px) {
+  .calc { gap: 8px; }
+  .calc > .var { padding: 10px; row-gap: 6px; }
+  .calc > .var .top { flex-direction: column; align-items: flex-start; }
+  .calc > .var .name { font-size: .95rem; }
+  .calc > .var:has(.sizebox:not([hidden])), .calc > #d-v-Q:has(+ .var .sizebox:not([hidden])) { grid-column: 1 / -1; }
+  .calc > .var:has(.sizebox:not([hidden])) .top, .calc > #d-v-Q:has(+ .var .sizebox:not([hidden])) .top { flex-direction: row; }
+  .mt-head { flex-wrap: wrap; }
+  #tab-pipe .pp-table th, #tab-pipe .pp-table td { padding: 5px 3px; }
+  #tab-pipe .pp-table th { letter-spacing: 0; font-size: .68rem; }
+  #tab-pipe .pp-table td { font-size: .78rem; }
+  #tab-pipe .pp-table .chip { font-size: .6rem; padding: 2px 5px; letter-spacing: 0; }
 }
 .hc-stats { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .hc-stat { display: grid; gap: 2px; min-width: 0; }
@@ -312,6 +326,7 @@ input.mcalc { color: var(--accent); border-style: dashed !important; }
         <span class="note">ASHRAE Handbook—Fundamentals 2021, 1994–2019 data. Click a cooling or enthalpy value to load it as stream A.</span>
       </div>
       <div class="tablewrap"><table class="dc-table" id="m-design"></table></div>
+      <p class="note" id="m-dcelev" hidden></p>
     </section>
     <section class="controls" aria-label="Mixed air settings">
       <div class="field"><span class="lbl">Airflow basis</span>
@@ -526,7 +541,7 @@ input.mcalc { color: var(--accent); border-style: dashed !important; }
     <section class="method">
       <div><h3>Method</h3><p>Follows Carrier's System Design Manual, Part 3: Darcy–Weisbach friction with the Colebrook friction factor, water properties (IAPWS) at the temperature above. Carrier shades its charts above 15 fps and 10 ft per 100 ft; the example starts at 4 ft per 100 ft. When the calculator's friction rate (or velocity) is an input, it is also the limit for picking a standard size; the service and operating-hour limits below it cap velocity.</p></div>
       <div><h3>Roughness</h3><p>Closed steel systems use new commercial steel, ε = 0.00015 ft (Carrier Chart 3). Open systems use ε = 0.001 ft, about 40–50% more friction than new steel, as an aging and fouling allowance in place of Chart 4. Copper, PVC and CPVC use 0.000005 ft. Override ε to match your own basis.</p></div>
-      <div><h3>Velocity limits</h3><p>Service ranges follow Carrier Table 13 and erosion limits by annual operating hours follow Table 14; the lower of the two maximums governs. The Table 14 figures came from a secondary source, so confirm them against your copy of the manual.</p></div>
+      <div><h3>Velocity limits</h3><p>Service ranges follow Carrier Table 13 and erosion limits by annual operating hours follow Table 14; the lower of the two maximums governs. The limits through 6,000 h match the erosion table in ASHRAE Fundamentals, which credits Carrier (1960). The 8,000 h value (8 fps) is not in ASHRAE's table and comes from secondary sources.</p></div>
       <div><h3>Fittings</h3><p>Equivalent length is (L/D) × inside diameter, with L/D from Crane TP-410 (e.g. standard 90° elbow 30, tee branch 60, butterfly valve 45/35/25 by size). Pipe length is measured to fitting centerlines, as in Carrier's procedure. Add coils, chillers and control valves under other losses.</p></div>
     </section>
   </section>

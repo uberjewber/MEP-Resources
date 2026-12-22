@@ -15,6 +15,7 @@ to `main` here once Ari approves it; the push redeploys the site.
   copper K/L/M, PVC/CPVC; IAPWS water properties; Table 13/14 velocity limits; Crane L/D fittings) and solver.
 - `src/app.js` — UI, unit conversion (state is always stored in IP), charts, tab routing, browser storage.
 - `tools/build.py` — assembles `index.html` from `src/`.
+- `tools/test_engines.js` — engine round-trip tests (`node tools/test_engines.js`); run after any change to an engine.
 - `tools/check.py` — headless Chromium smoke test of every tab at desktop and phone width.
 
 ## Workflow

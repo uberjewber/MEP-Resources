@@ -16,7 +16,8 @@ const Psy = (() => {
   }
   // Standard atmosphere, ASHRAE eq. 3 (IP): psia from elevation in ft
   const pAlt = ft => 14.696 * Math.pow(1 - 6.8754e-6 * ft, 5.2559);
-  const Ws = (t, p) => { const e = pws(t); return 0.621945 * e / (p - e); };
+  // above the boiling point at the site pressure there is no saturation limit
+  const Ws = (t, p) => { const e = pws(t); return e < p ? 0.621945 * e / (p - e) : Infinity; };
   // Humidity ratio from dry bulb + thermodynamic wet bulb, ASHRAE eq. 33 (water) / 35 (ice)
   function W_dbwb(t, tw, p) {
     const ws = Ws(tw, p);
@@ -97,7 +98,7 @@ const Psy = (() => {
     const st = state(t, W, p);
     const e = pw(W, p), ws = Ws(t, p);
     return { wbRoots: wbRoots(t, W, p), DB: t, WB: st.wb, DP: st.dp, RH: st.rh, W, h: si ? hSI(t, W) : st.h, hIP: st.h, hSI: hSI(t, W), v: st.v,
-      pw: e, Ws: ws, mu: W / ws, rho: (1 + W) / st.v };
+      pw: e, Ws: Number.isFinite(ws) ? ws : NaN, mu: Number.isFinite(ws) ? W / ws : NaN, rho: (1 + W) / st.v };
   }
   function solve(inp, p, si) {
     const keys = Object.keys(inp);
@@ -115,7 +116,7 @@ const Psy = (() => {
         case 'W': return x;
         case 'DP': return Ws(x, p);
         case 'WB': return t >= x ? W_dbwb(t, x, p) : NaN;
-        case 'RH': { const e = x * pws(t); return 0.621945 * e / (p - e); }
+        case 'RH': { const e = x * pws(t); return e < p ? 0.621945 * e / (p - e) : Infinity; }
         case 'h': if (si) { const c = (t - 32) / 1.8; return (x - 1.006 * c) / (2501 + 1.86 * c); } return (x - 0.240 * t) / (1061 + 0.444 * t);
         case 'v': return (x * p / (0.370486 * (t + R)) - 1) / 1.607858;
       }
@@ -178,6 +179,7 @@ const Psy = (() => {
       }
       t = (lo + hi) / 2; W = Wat(a, inp[a], t);
     }
+    if (W === Infinity) return { error: 'That much water vapor would exceed the site pressure at this temperature. Lower the value.' };
     if (!Number.isFinite(W) || W < -1e-9) return { error: 'That combination is drier than bone-dry air (humidity ratio below zero).' };
     if (W > Ws(t, p) * (1 + 3e-4)) return { error: 'That combination is above saturation (over 100% RH).' };
     W = Math.min(W, Ws(t, p));

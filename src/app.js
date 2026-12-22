@@ -15,11 +15,15 @@
       fittings: [{ k: 'ell90', n: 8 }, { k: 'teeRun', n: 2 }, { k: 'teeBr', n: 2 }, { k: 'bfly', n: 2 }, { k: 'check', n: 1 }] },
     duct: { shape: 'round', mat: '0.0003', eps: 0.0003, airMode: 'std', tF: 70, pins: ['Q', 'fr'], Q: 1000, D: 14, W: 20, H: 10, lockW: false, lockH: true, lockOrder: ['H'], V: 900, fr: 0.08, len: 100 },
   };
-  let S = clone(DEF);
+  let S = clone(DEF), savedMix = null;
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && s.mix) savedMix = s.mix;
     if (s && s.psy && s.mix && s.duct) S = { ...clone(DEF), ...s, psy: { ...DEF.psy, ...s.psy }, mix: { ...DEF.mix, ...s.mix, coil: { ...DEF.mix.coil, ...(s.mix.coil || {}) } }, duct: { ...DEF.duct, ...s.duct } };
   } catch (e) {}
+  // saved before the total-airflow field existed: total = the two saved streams, so neither flow changes
+  if (savedMix && savedMix.qt === undefined) S.mix.qt = S.mix.streams[0].q + S.mix.streams[1].q;
+  if (!Number.isFinite(S.elev)) S.elev = 0;      // a blank field is saved as null
   S.hvac = S.hvac || clone(DEF.hvac);
   for (const n of ['sens', 'water', 'ach']) {
     const d = clone(DEF.hvac[n]), c = S.hvac[n] || {}, keys = Object.keys(d.vals);
@@ -83,6 +87,12 @@
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const P = () => Psy.pAlt(S.elev);
 
+  // Charts are drawn in two layers: a base that is rebuilt only when its key changes, and an overlay redrawn every time
+  function layers(svg, key, base, over) {
+    if (svg._key !== key) { svg.innerHTML = base() + '<g></g>'; svg._key = key; }
+    svg.lastElementChild.innerHTML = over();
+  }
+
   // ======================= psychrometric chart =======================
   function psyChart(svg, cfg) {
     const p = P(), si = SI();
@@ -102,6 +112,11 @@
     const P2 = (t, W) => X(t).toFixed(1) + ',' + Y(W).toFixed(1);
     const id = svg.id;
     const inPlot = (x, y) => x >= m.l - 0.5 && x <= m.l + pw + 0.5 && y >= m.t - 0.5 && y <= m.t + ph + 0.5;
+    const CR = `clip-path="url(#${id}-r)"`;
+    const Wh = (hv, t) => { if (si) { const c = (t - 32) / 1.8; return (hv - 1.006 * c) / (2501 + 1.86 * c); } return (hv - 0.240 * t) / (1061 + 0.444 * t); };
+    const Wrh = (r, t) => { const e = r * Psy.pws(t); return e < p ? Math.min(0.621945 * e / (p - e), Wtop * 4) : Wtop * 4; };
+    // the chart itself only changes with units, pressure or range; the state points go in a layer on top
+    layers(svg, [si, p, xLo, xHi, yHi].join(), () => {
     // saturation curve (clipped at top)
     const sat = []; let tTop = null;
     const N = 180;
@@ -118,7 +133,7 @@
     const under = `M${P2(tA, 0)}L${satD.slice(1)}${tTop != null ? `L${(m.l + pw).toFixed(1)},${m.t}` : ''}L${P2(tB, 0)}Z`;
     let s = `<defs><clipPath id="${id}-u"><path d="${under}"/></clipPath><clipPath id="${id}-r"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
     s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="var(--bg)"/><path d="${under}" fill="var(--surface)"/>`;
-    const CU = `clip-path="url(#${id}-u)"`, CR = `clip-path="url(#${id}-r)"`;
+    const CU = `clip-path="url(#${id}-u)"`;
     let g = '', lab = '';
     // dry bulb + humidity ratio grid
     for (let x = xLo; x <= xHi + 1e-9; x += xg) {
@@ -158,7 +173,6 @@
     }
     // enthalpy lines with a scale beyond saturation
     const hFn = (t, W) => si ? Psy.hSI(t, W) : Psy.h(t, W);
-    const Wh = (hv, t) => { if (si) { const c = (t - 32) / 1.8; return (hv - 1.006 * c) / (2501 + 1.86 * c); } return (hv - 0.240 * t) / (1061 + 0.444 * t); };
     const hStep = si ? 10 : 5;
     const hLo = hFn(tA, 0), hHi = hFn(tB, Math.min(Wtop, Psy.Ws(tB, p)));
     let hLabelled = 0;
@@ -184,12 +198,12 @@
     // relative humidity curves
     for (const r of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]) {
       let d = '';
-      for (let i = 0; i <= 90; i++) { const t = tA + (tB - tA) * i / 90, e = r * Psy.pws(t), w = 0.621945 * e / (p - e); d += (i ? 'L' : 'M') + P2(t, w); }
+      for (let i = 0; i <= 90; i++) { const t = tA + (tB - tA) * i / 90; d += (i ? 'L' : 'M') + P2(t, Wrh(r, t)); }
       g += `<path d="${d}" fill="none" stroke="var(--c-rh)" stroke-width="1" ${CR}/>`;
       // label where the curve leaves the top or at the right edge
-      let tl = tB; const wR = 0.621945 * r * Psy.pws(tB) / (p - r * Psy.pws(tB));
-      if (wR > Wtop) { let lo = tA, hi = tB; for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2, e = r * Psy.pws(mid); (0.621945 * e / (p - e) > Wtop ? hi = mid : lo = mid); } tl = lo - (tB - tA) * 0.014; }
-      const e = r * Psy.pws(tl), lx = X(tl), ly = Y(0.621945 * e / (p - e));
+      let tl = tB; const wR = Wrh(r, tB);
+      if (wR > Wtop) { let lo = tA, hi = tB; for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (Wrh(r, mid) > Wtop) hi = mid; else lo = mid; } tl = lo - (tB - tA) * 0.014; }
+      const lx = X(tl), ly = Y(Wrh(r, tl));
       if (lx > m.l + 40) lab += `<text x="${lx - 3}" y="${ly + 12}" text-anchor="end" font-size="10" fill="var(--muted)">${Math.round(r * 100)}%</text>`;
     }
     // saturation curve + temperature scale on it
@@ -209,6 +223,8 @@
     lab += `<text x="${m.l + pw / 2}" y="${H0 - 8}" text-anchor="middle" font-size="12" fill="var(--muted)">Dry bulb, ${U('t')}</text>`;
     lab += `<text transform="translate(${W0 - 10},${m.t + ph / 2}) rotate(90)" text-anchor="middle" font-size="12" fill="var(--muted)">Humidity ratio, ${U('W')} dry air</text>`;
 
+    return s + g + `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>` + lab;
+    }, () => {
     // ---- overlays ----
     let ov = '';
     const placed = [];
@@ -241,7 +257,7 @@
         if (X(pr.DP) > m.l + 2) tags += tag(X(pr.DP) - 6, py + 4, `DP ${show('t', pr.DP)}`, 'end', col);
         // relative humidity curve through the point
         if (pr.RH > 0.005) {
-          let d = ''; for (let i = 0; i <= 60; i++) { const t = tA + (tB - tA) * i / 60, e = pr.RH * Psy.pws(t); d += (i ? 'L' : 'M') + P2(t, 0.621945 * e / (p - e)); }
+          let d = ''; for (let i = 0; i <= 60; i++) { const t = tA + (tB - tA) * i / 60; d += (i ? 'L' : 'M') + P2(t, Wrh(pr.RH, t)); }
           ov += `<path d="${d}" stroke="${col}" stroke-width="1" fill="none" opacity=".35" ${CR}/>`;
         }
         // wet bulb line to saturation
@@ -264,8 +280,8 @@
       ov += `<circle cx="${px}" cy="${py}" r="${q.full ? 6.5 : 6}" fill="${col}" stroke="var(--surface)" stroke-width="2"/>`;
       if (q.label) ov += `<text x="${px + (q.lx ?? 0)}" y="${py + (q.ly ?? -12)}" text-anchor="middle" font-size="12" font-weight="600" fill="${col}">${q.label}</text>`;
     }
-    s += g + `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>` + lab + ov + tags;
-    svg.innerHTML = s;
+    return ov + tags;
+    });
     svg._map = { m, pw, ph, xLo, xHi, yHi, tF, p };
     if (!svg._wired) {
       svg._wired = true;
@@ -323,8 +339,10 @@
   }
   $('g-units').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.dataset.v === S.units) return;
-    // enthalpy is stored in the display system: carry it across using the last solved state
-    if (psyLast) S.psy.vals.h = b.dataset.v === 'SI' ? psyLast.hSI : psyLast.hIP;
+    // enthalpy is stored in the display system: carry it across from the state the current inputs describe
+    const pn = S.psy.pins, st = pn.length === 2 && okElev() ? Psy.solve(Object.fromEntries(pn.map(k => [k, num(S.psy.vals[k])])), P(), SI()) : null;
+    if (st && !st.error) S.psy.vals.h = b.dataset.v === 'SI' ? st.P.hSI : st.P.hIP;
+    else S.psy.vals.h = b.dataset.v === 'SI' ? (num(S.psy.vals.h) - 7.686) * 2.326 : num(S.psy.vals.h) / 2.326 + 7.686;
     S.units = b.dataset.v; save(); fillGlobal();
     psyFill(true); mixFill(); ductFill(true); hcBuildAll(); ppFill(true); ppFits();
     render[S.tab]();
@@ -342,7 +360,6 @@
     { k: 'v', name: 'Specific volume', kind: 'vol' },
   ];
   const PN = Object.fromEntries(PV.map(v => [v.k, v.name.toLowerCase()]));
-  let psyLast = null;
   $('p-calc').innerHTML = PV.map(v => `
     <div class="var" id="p-v-${v.k}">
       <div class="top"><span class="name">${v.name} <span class="unit" data-u="${v.kind}"></span></span><button type="button" class="pin" data-k="${v.k}"></button></div>
@@ -380,7 +397,7 @@
     if (S.psy.pins.includes(k)) S.psy.pins = S.psy.pins.filter(x => x !== k); else psyPromote(k);
     save(); renderPsy();
   });
-  $('p-reset').addEventListener('click', () => { S.psy = clone(DEF.psy); psyLast = null; save(); psyFill(true); renderPsy(); });
+  $('p-reset').addEventListener('click', () => { S.psy = clone(DEF.psy); save(); psyFill(true); renderPsy(); });
   const pickPsy = (t, W) => { S.psy.vals.DB = t; S.psy.vals.W = W; S.psy.pins = ['DB', 'W']; save(); psyFill(true); renderPsy(); };
 
   function renderPsy() {
@@ -419,7 +436,7 @@
       $('p-chartsub').textContent = okP ? `at ${show('pr', P())} ${U('pr')}` : '';
       return;
     }
-    const pr = r.P; psyLast = pr;
+    const pr = r.P;
     for (const v of PV) if (!pins.includes(v.k)) V[v.k] = pr[v.k];
     save(); psyFill(false);
     $('p-sub-DB').textContent = ''; $('p-sub-WB').textContent = `depression ${fx(out('t', pr.DB) - out('t', pr.WB), 1)}`;
@@ -489,7 +506,7 @@
       if (calc && el !== act) el.value = Number.isFinite(k === 'T' ? m.qt : m.streams[k === 'A' ? 0 : 1].q) && !err ? inVal('q', k === 'T' ? m.qt : m.streams[k === 'A' ? 0 : 1].q) : '';
     }
     const qa = num(m.streams[0].q), qb = num(m.streams[1].q);
-    $('m-share').textContent = qa > 0 && qb > 0 && !err ? `${esc(m.streams[0].name || 'Stream A')}: ${fx(qa / (qa + qb) * 100, 1)}% of total` : '';
+    $('m-share').textContent = qa > 0 && qb > 0 && !err ? `${m.streams[0].name || 'Stream A'}: ${fx(qa / (qa + qb) * 100, 1)}% of total` : '';
     return err;
   }
   function mixFill() {
@@ -526,6 +543,13 @@
           <td><button type="button" class="dc-pick${onE ? ' on' : ''}" data-dc="${i}" data-k="e" title="Set stream A to ${show('t', es.t)} DB / ${show('t', es.wb)} WB (WB at station pressure)">${fx(hv, 1)}<small>${U('h')}</small> / ${show('t', d.e[1])}<small>${U('t')}</small></button></td>
           <td>${hd('t', d.heat)}</td></tr>`;
       }).join('') + `</tbody>`;
+    // a design condition is loaded but the site elevation is somewhere else: offer to match it
+    let hit = null;
+    DESIGN.forEach((d, i) => { const es = enthState(d); if (hit) return;
+      if (near(A.t, d.c[0]) && near(A.tw, d.c[1])) hit = { d, i, k: 'c' }; else if (near(A.t, es.t) && near(A.tw, es.wb)) hit = { d, i, k: 'e' }; });
+    const off = hit && Math.abs(num(S.elev) - hit.d.elev) > 50;
+    $('m-dcelev').hidden = !off;
+    $('m-dcelev').innerHTML = off ? `Stream A is at ${hit.d.name} conditions, but the site elevation is ${show('z', S.elev)} ${U('z')}. <button type="button" class="btn sm" data-z="${hit.d.elev}" data-dc="${hit.i}" data-k="${hit.k}">Use ${show('z', hit.d.elev)} ${U('z')}</button>` : '';
   }
   $('m-design').addEventListener('click', e => {
     const b = e.target.closest('.dc-pick'); if (!b) return;
@@ -533,6 +557,13 @@
     if (b.dataset.k === 'c') { A.t = d.c[0]; A.tw = d.c[1]; }
     else { const es = enthState(d); A.t = es.t; A.tw = +es.wb.toFixed(2); }
     save(); mixFill(); renderMix();
+    const again = $('m-design').querySelector(`[data-dc="${b.dataset.dc}"][data-k="${b.dataset.k}"]`); if (again) again.focus();
+  });
+  $('m-dcelev').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    S.elev = +b.dataset.z;
+    if (b.dataset.k === 'e') { const es = enthState(DESIGN[+b.dataset.dc]); S.mix.streams[0].tw = +es.wb.toFixed(2); }
+    save(); fillGlobal(); mixFill(); renderMix();
   });
 
   function renderMix() {
@@ -852,6 +883,9 @@
     const pw = W0 - m.l - m.r, ph = H0 - m.t - m.b;
     const fr0 = 0.01, fr1 = 10, q0 = 10, q1 = 100000;
     const lx = Math.log10, X = fr => m.l + (lx(fr) - lx(fr0)) / (lx(fr1) - lx(fr0)) * pw, Y = q => m.t + ph - (lx(q) - lx(q0)) / (lx(q1) - lx(q0)) * ph;
+    const vPath = V => { let path = '', labPt = null; for (let i = 0; i <= 60; i++) { const Dd = 10 ** (lx(1) + (lx(200) - lx(1)) * i / 60), Q = V * Duct.areaRound(Dd), fr = Duct.round(Q, Dd, eps, air).fr; path += (i ? 'L' : 'M') + X(fr).toFixed(1) + ',' + Y(Q).toFixed(1); if (!labPt && Q > q0 * 1.6 && fr < fr1 * 0.8 && fr > fr0) labPt = [X(fr), Y(Q)]; } return [path, labPt]; };
+    const okAir = air && Number.isFinite(air.rho) && eps >= 0;
+    layers(svg, [SI(), eps, air && air.rho, air && air.mu].join(), () => {
     let s = `<defs><clipPath id="d-clip"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
     const tickVals = (lo, hi) => { const r = []; for (let e = Math.floor(lx(lo)) - 1; e <= Math.ceil(lx(hi)) + 1; e++) for (const k of [1, 2, 5]) r.push(k * 10 ** e); return r; };
     for (const t of tickVals(out('fr', fr0), out('fr', fr1))) {
@@ -866,7 +900,7 @@
     }
     s += `<text x="${m.l + pw / 2}" y="${H0 - 8}" text-anchor="middle" font-size="12" fill="var(--muted)">Friction rate, ${U('fr')}</text>`;
     s += `<text transform="translate(14,${m.t + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="var(--muted)">Airflow, ${U('q')}</text>`;
-    if (air && Number.isFinite(air.rho) && eps >= 0) {
+    if (okAir) {
       const dset = SI() ? [100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000].map(x => x / 25.4) : [4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 30, 36, 42, 48, 60];
       let labels = '';
       for (const Dd of dset) {
@@ -878,15 +912,19 @@
         if (frl >= fr0 && Qlab > q0 * 1.5) labels += `<text x="${X(frl) + 3}" y="${Y(Qlab) - 3}" font-size="10" fill="var(--sheet)">${dimTxt(Dd)}${SI() ? '' : '″'}</text>`;
       }
       const vset = SI() ? [1, 2, 3, 4, 5, 7.5, 10, 15, 20].map(v => v / 0.00508) : [200, 400, 600, 800, 1000, 1500, 2000, 3000, 4000];
-      const vPath = V => { let path = '', labPt = null; for (let i = 0; i <= 60; i++) { const Dd = 10 ** (lx(1) + (lx(200) - lx(1)) * i / 60), Q = V * Duct.areaRound(Dd), fr = Duct.round(Q, Dd, eps, air).fr; path += (i ? 'L' : 'M') + X(fr).toFixed(1) + ',' + Y(Q).toFixed(1); if (!labPt && Q > q0 * 1.6 && fr < fr1 * 0.8 && fr > fr0) labPt = [X(fr), Y(Q)]; } return [path, labPt]; };
       for (const V of vset) {
         const [path, lab] = vPath(V);
         s += `<path d="${path}" fill="none" stroke="var(--vel)" stroke-width="1" stroke-dasharray="4 3" opacity=".75" clip-path="url(#d-clip)"/>`;
         if (lab) labels += `<text x="${lab[0] - 4}" y="${lab[1] + 3}" text-anchor="end" font-size="10" fill="var(--vel)">${SI() ? +out('v', V).toFixed(1) : V}</text>`;
       }
+      s += labels;
+    }
+    return s + `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>`;
+    }, () => {
+    let s = '';
+    if (okAir) {
       if (lim.fr > 0 && lim.fr >= fr0 && lim.fr <= fr1) s += `<line x1="${X(lim.fr)}" x2="${X(lim.fr)}" y1="${m.t}" y2="${m.t + ph}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 3"/>`;
       if (lim.V > 0) s += `<path d="${vPath(lim.V)[0]}" fill="none" stroke="var(--vel)" stroke-width="2" clip-path="url(#d-clip)"/>`;
-      s += labels;
       if (dPlot && dPlot.Q > 0) {
         const fr = Duct.round(dPlot.Q, dPlot.De, eps, air).fr;
         if (fr >= fr0 && fr <= fr1 && dPlot.Q >= q0 && dPlot.Q <= q1) {
@@ -896,8 +934,8 @@
         }
       }
     }
-    s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>`;
-    svg.innerHTML = s;
+    return s;
+    });
   }
 
   // ======================= HVAC CALCULATIONS =======================
@@ -1053,6 +1091,7 @@
     const lo = s.anchor === 'lo' ? Number.isFinite(tl) : !Number.isFinite(th) && Number.isFinite(tl);
     if (lo) s.th = tl + dT; else if (Number.isFinite(th)) s.tl = th - dT;
     const note = $(`hc-${n}-tnote`); note.classList.remove('err');
+    $(`hc-${n}-th`).classList.remove('bad'); $(`hc-${n}-tl`).classList.remove('bad');
     note.textContent = Number.isFinite(num(s.th)) && Number.isFinite(num(s.tl))
       ? `ΔT = ${show('t', s.th)} − ${show('t', s.tl)} = ${show('dt', s.th - s.tl)} ${U('dt')}. The ${s.anchor === 'lo' ? 'low' : 'high'} temperature is held when ΔT changes.`
       : 'Or enter temperatures: ΔT = high − low.';
@@ -1166,7 +1205,10 @@
     if (!ppRow(p.nps)) { const rows = ppMat().sizes; p.nps = rows.reduce((a, r) => Math.abs(r[2] - oldD) < Math.abs(a[2] - oldD) ? r : a, rows[0])[0]; }
     save(); ppFill(true); renderPipe();
   });
-  const ppNum = (id, key, kind) => $(id).addEventListener('input', e => { const x = parseFloat(e.target.value); S.pipe[key] = Number.isFinite(x) ? inn(kind, x) : NaN; save(); if (key === 'tF') ppFill(false); renderPipe(); });
+  const ppNum = (id, key, kind) => $(id).addEventListener('input', e => { const x = parseFloat(e.target.value); S.pipe[key] = Number.isFinite(x) ? inn(kind, x) : NaN; if (key === 'tF' && ppTempOk()) {
+    // kPa/100 m depends on water density: keep the friction rate the user typed, not its old head equivalent
+    const f = out('pf', num(S.pipe.fr)); ppSetPf(); if (S.pipe.pins.includes('fr') && Number.isFinite(f)) S.pipe.fr = inn('pf', f);
+  } save(); if (key === 'tF') ppFill(false); renderPipe(); });
   ppNum('pp-t', 'tF', 't'); ppNum('pp-eps', 'eps', 'peps'); ppNum('pp-len', 'len', 'len'); ppNum('pp-other', 'other', 'hd');
   $('pp-eps-reset').addEventListener('click', () => { S.pipe.eps = null; save(); ppFill(true); renderPipe(); });
   $('pp-svc').addEventListener('change', e => { S.pipe.svc = e.target.value; save(); renderPipe(); });
@@ -1240,7 +1282,7 @@
 
     // recommendation and size table at this flow
     const T = Pipe.table(ppMat().sizes, r.Q, lim, eps, w), pick = T.pick;
-    const status = x => x.fr > lim.fr && lim.fr > 0 ? '<span class="chip over">Friction</span>' : x.V > lim.V && lim.V > 0 ? '<span class="chip over">Velocity</span>' : x.V < lim.Vmin ? '<span class="chip low">Low velocity</span>' : '<span class="chip ok">OK</span>';
+    const status = x => x.fr > lim.fr && lim.fr > 0 ? '<span class="chip over">Friction</span>' : x.V > lim.V && lim.V > 0 ? '<span class="chip over">Velocity</span>' : x.V < lim.Vmin ? '<span class="chip low" title="Below the service velocity range">Low vel.</span>' : '<span class="chip ok">OK</span>';
     const qTxt = `${show('wq', r.Q, SI() ? 2 : 1)} ${U('wq')}`;
     const limTxt = [lim.fr > 0 ? `friction ≤ ${show('pf', lim.fr)} ${U('pf')}` : '', lim.V > 0 ? `velocity ≤ ${show('fps', lim.V, SI() ? 2 : 1)} ${U('fps')} (${lim.gov})` : ''].filter(Boolean).join(', ');
     let rec = `<div class="eyebrow">Smallest standard size for ${qTxt}</div><p class="note" style="margin-top:-8px">${limTxt ? 'Meeting ' + limTxt + '.' : 'No limits set: enter a friction rate or velocity, or pick a service or operating hours.'}</p>`;
@@ -1281,11 +1323,12 @@
     const pw = W0 - m.l - m.r, ph = H0 - m.t - m.b, fr0 = 0.1, fr1 = 20, q0 = 1, q1 = 20000;
     const lx = Math.log10, X = f => m.l + (lx(f) - lx(fr0)) / (lx(fr1) - lx(fr0)) * pw, Y = q => m.t + ph - (lx(q) - lx(q0)) / (lx(q1) - lx(q0)) * ph;
     const tickVals = (lo, hi) => { const r = []; for (let e = Math.floor(lx(lo)) - 1; e <= Math.ceil(lx(hi)) + 1; e++) for (const k of [1, 2, 5]) r.push(k * 10 ** e); return r; };
-    let s = `<defs><clipPath id="pp-clip"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
+    const vPts = V => { const pts = []; for (let i = 0; i <= 80; i++) { const d = 10 ** (lx(0.2) + (lx(40) - lx(0.2)) * (80 - i) / 80), Q = V * Math.PI * d * d / 4 / 144 * 60 / 0.13368055; pts.push([X(Pipe.flow(Q, d, eps, w).fr), Y(Q)]); } return pts; };
     const C = 'clip-path="url(#pp-clip)"';
+    layers(svg, [SI(), S.pipe.mat, eps, w.rho, w.mu].join(), () => {
+    let s = `<defs><clipPath id="pp-clip"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
     // Carrier's shaded zones: friction above 10 ft/100 ft, velocity above 15 fps
     s += `<rect x="${X(10)}" y="${m.t}" width="${m.l + pw - X(10)}" height="${ph}" fill="var(--warn)" opacity=".07"/>`;
-    const vPts = V => { const pts = []; for (let i = 0; i <= 80; i++) { const d = 10 ** (lx(0.2) + (lx(40) - lx(0.2)) * (80 - i) / 80), Q = V * Math.PI * d * d / 4 / 144 * 60 / 0.13368055; pts.push([X(Pipe.flow(Q, d, eps, w).fr), Y(Q)]); } return pts; };
     const v15 = vPts(15);
     s += `<path d="M${v15.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('L')}L${m.l + pw},${m.t - 400}L${m.l - 400},${m.t - 400}Z" fill="var(--warn)" opacity=".07" ${C}/>`;
     for (const t of tickVals(out('pf', fr0), out('pf', fr1))) {
@@ -1315,16 +1358,18 @@
       const lab = pts.find(q => q[1] > m.t + 14 && q[0] < m.l + pw - 30 && q[0] > m.l + 8 && q[1] < m.t + ph - 6);
       if (lab) labels += `<text x="${lab[0] + 4}" y="${lab[1] + 11}" font-size="10" fill="var(--vel)">${SI() ? +out('fps', V).toFixed(1) : V} ${U('fps')}</text>`;
     }
+    return s + labels + `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>`;
+    }, () => {
+    let s = '';
     if (lim && lim.fr > 0 && lim.fr >= fr0 && lim.fr <= fr1) s += `<line x1="${X(lim.fr)}" x2="${X(lim.fr)}" y1="${m.t}" y2="${m.t + ph}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 3"/>`;
     if (lim && lim.V > 0) { const pts = vPts(lim.V); s += `<path d="M${pts.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('L')}" fill="none" stroke="var(--vel)" stroke-width="2" ${C}/>`; }
-    s += labels;
     if (pt && pt.Q >= q0 && pt.Q <= q1 && pt.fr >= fr0 && pt.fr <= fr1) {
       const px = X(pt.fr), py = Y(pt.Q);
       s += `<line x1="${m.l}" x2="${px}" y1="${py}" y2="${py}" stroke="var(--accent)" stroke-width="1" opacity=".5"/><line x1="${px}" x2="${px}" y1="${py}" y2="${m.t + ph}" stroke="var(--accent)" stroke-width="1" opacity=".5"/>`;
       s += `<circle cx="${px}" cy="${py}" r="6.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
     }
-    s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>`;
-    svg.innerHTML = s;
+    return s;
+    });
   }
 
   // ======================= boot =======================
